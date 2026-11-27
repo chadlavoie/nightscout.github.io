@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore the timing and shape of sharp glucose reversals in Nightscout CGM history.">
+  <title>Glucose Peaks · Nightscout</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap">
+      <div class="mast-top">
+        <span class="wordmark">Nightscout <span> / </span> Glucose Peaks</span>
+        <span class="source" id="source">Synthetic demo</span>
+      </div>
+      <h1>When does glucose turn sharply?</h1>
+      <p>Find fast rises that become fast falls, and fast falls that become fast rises. See whether they repeat at the same times of day.</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="toolbar card">
+      <form id="filters" class="filters">
+        <label>From <input type="date" id="from" required></label>
+        <label>Through <input type="date" id="through" required></label>
+        <label>Show <select id="kind">
+          <option value="both">Peaks &amp; troughs</option>
+          <option value="peak">Peaks</option>
+          <option value="trough">Troughs</option>
+        </select></label>
+        <button type="submit" class="button primary">Apply</button>
+      </form>
+      <details class="settings" id="settings">
+        <summary>Data &amp; detection</summary>
+        <div class="settings-body">
+          <div>
+            <h2>Load CGM history</h2>
+            <form id="connect" class="connect">
+              <label>Nightscout site <input id="nightscout" type="url" placeholder="https://…" required></label>
+              <label>Read token <input id="token" type="password" placeholder="Optional for public sites" autocomplete="off"></label>
+              <button class="button primary" id="connect-button" type="submit">Load selected dates</button>
+            </form>
+            <div class="data-actions">
+              <label class="button file-button">Import JSON <input type="file" id="import" accept=".json,application/json"></label>
+              <button class="button secondary" id="demo" type="button">Reset to demo</button>
+            </div>
+            <p class="fine">Use a Nightscout entries export in mg/dL. Imported readings stay in this tab.</p>
+          </div>
+          <div>
+            <h2>Define a sharp turn</h2>
+            <form id="detection" class="detection">
+              <label>Minimum slope <span>mg/dL/min per side</span><input id="rate" type="number" min="0.5" max="8" step="0.1" value="1.5" required></label>
+              <label>Minimum change <span>mg/dL per side</span><input id="change" type="number" min="5" max="100" step="1" value="18" required></label>
+              <label>Join nearby turns <span>minutes between turns</span><input id="pause" type="number" min="0" max="240" step="5" value="60" required></label>
+              <button type="submit" class="button secondary">Apply detection</button>
+            </form>
+            <p class="fine">Each side needs 12–20 minutes of evidence and at least two readings that move in the expected direction.</p>
+          </div>
+        </div>
+      </details>
+      <p id="status" class="status" role="status"></p>
+    </div>
+
+    <section class="metrics" aria-label="Window summary">
+      <div class="card metric"><h2>Sharp turns</h2><strong id="count">—</strong><p id="count-detail"></p></div>
+      <div class="card metric"><h2>Turns per observed day</h2><strong id="frequency">—</strong><p>Per 24 hours of available CGM</p></div>
+      <div class="card metric"><h2>Typical turn duration</h2><strong id="duration">—</strong><p id="duration-detail"></p></div>
+      <div class="card metric"><h2>CGM coverage</h2><strong id="coverage">—</strong><p id="coverage-detail"></p></div>
+    </section>
+
+    <div class="overview">
+      <section class="card panel" aria-labelledby="map-title">
+        <div class="panel-heading">
+          <div><h2 id="map-title">Turns by day and hour</h2><p id="timezone"></p></div>
+          <div class="map-controls">
+            <label>Count by <select id="timing">
+              <option value="reversal">Reversal time</option>
+              <option value="start">Estimated start</option>
+              <option value="end">Estimated end</option>
+            </select></label>
+            <div class="legend" aria-label="Map legend">
+              <span><i class="swatch peak"></i>Peak</span>
+              <span><i class="swatch trough"></i>Trough</span>
+              <span><i class="swatch mixed"></i>Both</span>
+              <span><i class="swatch gap"></i>No CGM</span>
+            </div>
+          </div>
+        </div>
+        <div class="map-scroll" tabindex="0" aria-label="Scrollable day and hour grid">
+          <div class="heatmap" id="heatmap" role="group" aria-label="Glucose turns by date and hour"></div>
+        </div>
+        <p class="fine" id="map-detail">Select a clock hour with turns to inspect its first turn.</p>
+      </section>
+      <section class="card panel pattern" aria-labelledby="pattern-title">
+        <h2 id="pattern-title">Time-of-day pattern</h2>
+        <p>Turns per 10 observed CGM hours</p>
+        <div id="pattern" class="pattern-rows"></div>
+      </section>
+    </div>
+
+    <div class="inspect">
+      <section class="card panel trace-panel" aria-labelledby="trace-title">
+        <div class="panel-heading">
+          <div><h2 id="trace-title">CGM trace</h2><p id="trace-subtitle"></p></div>
+          <div class="pager" aria-label="Browse turns">
+            <button id="prev-turn" type="button" class="button secondary">Previous</button>
+            <button id="next-turn" type="button" class="button secondary">Next</button>
+          </div>
+        </div>
+        <div class="trace-chart"><canvas id="trace" aria-label="Glucose readings around the selected turn" role="img"></canvas></div>
+        <dl class="trace-facts" id="trace-facts"></dl>
+        <p class="fine trace-note" id="trace-note"></p>
+      </section>
+      <section class="card panel episodes" aria-labelledby="episodes-title">
+        <div class="panel-heading">
+          <div><h2 id="episodes-title">Turn clusters</h2><p id="group-description"></p></div>
+          <span class="count-badge" id="cluster-count"></span>
+        </div>
+        <div class="cluster-list" id="clusters"></div>
+        <div class="pager cluster-pager">
+          <button class="button secondary" id="prev-page" type="button">Previous</button>
+          <span id="pages"></span>
+          <button class="button secondary" id="next-page" type="button">Next</button>
+        </div>
+      </section>
+    </div>
+
+    <section class="card panel ledger" aria-labelledby="ledger-title">
+      <div class="panel-heading">
+        <div><h2 id="ledger-title">Turns in the selected cluster</h2><p id="ledger-subtitle"></p></div>
+      </div>
+      <div class="ledger-scroll" tabindex="0" aria-label="Scrollable table of individual turns">
+        <table>
+          <thead><tr><th scope="col">Turn</th><th scope="col">Start</th><th scope="col">Reversal</th><th scope="col">End</th><th scope="col">Duration</th><th scope="col">Glucose</th><th scope="col">Slope in / out</th></tr></thead>
+          <tbody id="ledger"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <details class="method card">
+      <summary>How the detector works</summary>
+      <div>
+        <p>The detector uses the shape of recorded CGM readings. A turn needs fast movement on both sides of a local high or low. Change and slope are measured from the turn to a supporting reading 12–20 minutes away on each side. An equal-value tip can last up to 10 minutes.</p>
+        <p>Start and end extend outward while the readings keep moving in the same direction at 0.4 mg/dL/min or faster. They are estimates from the recorded trace. An edge marker means that side may extend beyond the available readings.</p>
+        <p>Gaps over 10 minutes split the trace and contribute no observed time. Clock times use your device’s time zone. Switch the count between reversal, start, and end to see which times recur. Start and end views omit turns whose selected edge reaches the limit of the available readings. Time-of-day rates use the observed CGM time in each four-hour block.</p>
+        <p>These are exploratory settings. Glucose readings alone cannot establish what caused a turn or a symptom.</p>
+        <p id="quality"></p>
+      </div>
+    </details>
+  </main>
+</body>
+</html>
